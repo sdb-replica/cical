@@ -1,5 +1,6 @@
 use std::io::{self, Write};
 use cical::*;
+use optionstratlib::{Options, ExpirationDate, OptionStyle, OptionType, Side};
 
 fn main() {
     println!("=== Compound Interest Calculator ===\n");
@@ -13,7 +14,8 @@ fn main() {
         println!("5. Generate year-by-year breakdown");
         println!("6. Exit");
         println!("7. Calculate weekly compounding with yearly tax (trader scenario)");
-        print!("\nEnter your choice (1-7): ");
+        println!("8. Calculate option price at a future period using Black-Scholes");
+        print!("\nEnter your choice (1-8): ");
         io::stdout().flush().unwrap();
         
         let mut choice = String::new();
@@ -31,6 +33,7 @@ fn main() {
                 break;
             }
             "7" => calculate_weekly_with_tax_interactive(),
+            "8" => calculate_option_future_value_interactive(),
             _ => println!("Invalid choice. Please try again.\n"),
         }
     }
@@ -256,3 +259,73 @@ fn calculate_weekly_with_tax_interactive() {
     println!("Growth Factor (after tax): {:.2}x", final_after_tax / (principal + total_contributions));
     println!();
 } 
+
+fn calculate_option_future_value_interactive() {
+    println!("\n--- Option Black-Scholes Future Value ---\n");
+
+    let underlying_price = get_float_input("Enter current underlying price ($)");
+    let strike_price = get_float_input("Enter strike price ($)");
+    let days_to_expiry = get_u32_input("Enter days to expiration (from now)");
+    let implied_vol = get_float_input("Enter implied volatility (as decimal, e.g., 0.25 for 25%)");
+    let risk_free_rate = get_float_input("Enter risk-free interest rate (as decimal, e.g., 0.03 for 3%)");
+    let dividend_yield = get_float_input("Enter dividend yield (as decimal, e.g., 0.0)");
+    print!("Option style - Call (C) or Put (P): ");
+    io::stdout().flush().unwrap();
+    let mut style = String::new();
+    io::stdin().read_line(&mut style).unwrap();
+    let style = style.trim().to_lowercase();
+    let option_style = if style == "p" || style == "put" { OptionStyle::Put } else { OptionStyle::Call };
+
+    print!("Position side - Long (L) or Short (S): ");
+    io::stdout().flush().unwrap();
+    let mut side_in = String::new();
+    io::stdin().read_line(&mut side_in).unwrap();
+    let side_in = side_in.trim().to_lowercase();
+    let side = if side_in == "s" || side_in == "short" { Side::Short } else { Side::Long };
+
+    let quantity = get_u32_input("Enter quantity (number of contracts)");
+    let forward_days = get_u32_input("Enter days forward to evaluate option (0 = today)");
+
+    // Compute remaining days to expiry after advancing forward
+    let remaining_days = if forward_days >= days_to_expiry { 0 } else { days_to_expiry - forward_days };
+
+    // Build Options struct from optionstratlib
+    let opt = Options::new(
+        OptionType::European,
+        side,
+        "UNDERLYING".to_string(),
+        optionstratlib::pos!(strike_price),
+        ExpirationDate::Days(optionstratlib::pos!(remaining_days as f64)),
+        optionstratlib::pos!(implied_vol),
+        optionstratlib::pos!(quantity as f64),
+        optionstratlib::pos!(underlying_price),
+        optionstratlib::pos!(risk_free_rate).to_dec(),
+        option_style,
+        optionstratlib::pos!(dividend_yield),
+        None,
+    );
+
+    match optionstratlib::pricing::black_scholes(&opt) {
+        Ok(price_dec) => {
+            // Use Decimal rounding and arithmetic for display to avoid bringing extra traits into scope
+            let price_rounded = price_dec.round_dp(2);
+            let total = price_rounded * optionstratlib::pos!(quantity as f64).to_dec();
+            println!("\n=== Black-Scholes Price (per contract) ===");
+            println!("Underlying: {}", cical::format_currency(underlying_price));
+            println!("Strike: {}", cical::format_currency(strike_price));
+            println!("Days to expiry (evaluated): {} days", remaining_days);
+            println!("Implied Volatility: {}", cical::format_percentage(implied_vol));
+            println!("Risk-free rate: {}", cical::format_percentage(risk_free_rate));
+            println!("Dividend yield: {}", cical::format_percentage(dividend_yield));
+            println!("Option style: {:?}", option_style);
+            println!("Side: {:?}", side);
+            println!("Quantity: {}", quantity);
+            println!("Black-Scholes Price (per option): ${}", price_rounded);
+            println!("Total position value: ${}", total.round_dp(2));
+            println!();
+        }
+        Err(e) => {
+            println!("Error calculating Black-Scholes price: {}", e);
+        }
+    }
+}

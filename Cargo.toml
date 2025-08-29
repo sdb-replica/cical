@@ -13,3 +13,4 @@ categories = ["finance", "command-line-utilities"]
 authors = ["Sai <sdb-replica@users.noreply.github.com>"]
 
 [dependencies]
+optionstratlib = "0.7"
